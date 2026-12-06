@@ -41,7 +41,7 @@ x[1, 2]
 x[0:2]
 ```
 
-Integer indexing selects along dimension 0 and returns a tensor with one fewer dimension. Tuple indexing chains dimension-0 selections (e.g. `x[i, j]` is equivalent to `x[i][j]`). Slice indexing returns a new tensor containing the selected rows.
+Integer indexing selects along dimension 0 and returns a tensor with one fewer dimension. Tuple indexing chains dimension-0 selections (e.g. `x[i, j]` is equivalent to `x[i][j]`). Slice indexing returns a new tensor containing the selected rows. Indexing returns values that are not connected to the autograd graph, so slicing a tensor that requires grad raises `NotImplementedError`; slice `x.detach()` or use `torch.no_grad()` when you only need the values.
 
 Use `torch.Tensor.item()` to get a Python number from a tensor containing a single value:
 

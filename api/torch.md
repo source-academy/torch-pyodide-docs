@@ -721,7 +721,7 @@ torch.tensor([1., 2.], requires_grad=True)
 ### [[torch.zeros]]
 
 ```python
-torch.zeros(*size) -> Tensor
+torch.zeros(*size, requires_grad=False) -> Tensor
 ```
 
 Returns a tensor filled with the scalar value 0, with the shape defined by the variable argument `size`.
@@ -747,7 +747,7 @@ torch.zeros_like(x)
 ### [[torch.ones]]
 
 ```python
-torch.ones(*size) -> Tensor
+torch.ones(*size, requires_grad=False) -> Tensor
 ```
 
 Returns a tensor filled with the scalar value 1, with the shape defined by the variable argument `size`.
@@ -772,7 +772,7 @@ torch.ones_like(x)
 ### [[torch.empty]]
 
 ```python
-torch.empty(*size) -> Tensor
+torch.empty(*size, requires_grad=False) -> Tensor
 ```
 
 Returns an uninitialized tensor with the shape defined by the variable argument `size`.
@@ -872,7 +872,7 @@ torch.randn(2, 2)
 ### [[torch.rand]]
 
 ```python
-torch.rand(*size) -> Tensor
+torch.rand(*size, requires_grad=False) -> Tensor
 ```
 
 Returns a tensor filled with random numbers from a uniform distribution on the interval $[0, 1)$.
@@ -922,7 +922,7 @@ torch.randint_like(x, 0, 10)
 ### [[torch.randn]]
 
 ```python
-torch.randn(*size) -> Tensor
+torch.randn(*size, requires_grad=False) -> Tensor
 ```
 
 Returns a tensor filled with random numbers from a normal distribution with mean 0 and variance 1.

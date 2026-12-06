@@ -37,6 +37,33 @@ def _transform_args(args):
     return [_transform(a) for a in args]
 
 
+def _is_js_null(value):
+    return value is None or type(value).__name__ in ('JsNull', 'JsUndefined')
+
+
+def _reject_kwargs(name, kwargs):
+    """
+    The catch-all wrappers forward positional arguments only. A keyword argument
+    would be dropped without a trace (and change the result), so refuse it.
+    """
+    if kwargs:
+        raise TypeError(
+            f"{name}() does not support keyword arguments in this bridge; "
+            f"got unexpected keyword argument(s): {', '.join(sorted(kwargs))}"
+        )
+
+
+def _with_grad(js_tensor, requires_grad):
+    """
+    Apply the requires_grad flag of a factory function to the new JS tensor.
+    Setting the flag on an existing tensor does not make it a leaf that accumulates
+    gradients, so the tensor is created again with the flag set.
+    """
+    if requires_grad:
+        js_tensor = js_torch.tensor(js_tensor.toArray(), True)
+    return Tensor(js_tensor)
+
+
 # ---------------------------------------------------------------------------
 # Tensor
 # ---------------------------------------------------------------------------
@@ -302,6 +329,13 @@ class Tensor:
                     )
             return Tensor(result)
         if isinstance(key, slice):
+            if self.requires_grad and js_torch.is_grad_enabled():
+                # Autograd does not propagate through indexing, so the slice would be a
+                # detached copy and a loss computed from it would never reach this tensor.
+                raise NotImplementedError(
+                    "Slicing a tensor that requires grad is not supported: the result would "
+                    "be detached from the graph. Use detach() or torch.no_grad() to slice values."
+                )
             start, stop, step = key.indices(self.shape[0])
             data = [Tensor(self._js.index(i)).tolist() for i in range(start, stop, step)]
             return Tensor(data)
@@ -315,11 +349,10 @@ class Tensor:
         return self.shape[0]
 
     def __iter__(self):
-        data = self.tolist()
-        if not isinstance(data, list):
+        if self.dim() == 0:
             raise TypeError("iteration over a 0-d tensor")
-        for item in data:
-            yield Tensor(item)
+        for i in range(self.shape[0]):
+            yield self[i]
 
     # ------------------------------------------------------------------
     # Catch-all: delegate unknown attribute accesses to the JS tensor.
@@ -330,6 +363,7 @@ class Tensor:
         if name.startswith('_'):
             raise AttributeError(name)
         def method(*args, **kwargs):
+            _reject_kwargs(name, kwargs)
             js_args = _transform_args(args)
             return _wrap_result(self._js.__getattribute__(name)(*js_args))
         return method
@@ -448,6 +482,24 @@ class _NNModule:
     def forward(self, *args):
         return self(*args)
 
+    def __getattr__(self, name):
+        # Expose the attributes (weight, bias, ...) and methods (append, insert,
+        # extend, ...) of the wrapped JS module.
+        if name.startswith('_'):
+            raise AttributeError(name)
+        value = getattr(self._module, name)
+        if _is_js_null(value):
+            return None
+        if callable(value):
+            def method(*args, **kwargs):
+                _reject_kwargs(name, kwargs)
+                js_args = [a._module if isinstance(a, _NNModule) else _transform(a) for a in args]
+                result = value(*js_args)
+                # Container methods such as Sequential.append return the module itself.
+                return self if name in ('append', 'insert', 'extend') else _wrap_result(result)
+            return method
+        return _wrap_result(value)
+
     def parameters(self):
         return [Tensor(p) for p in self._module.parameters().to_py()]
 
@@ -482,17 +534,40 @@ class _NNFunctional:
         return Tensor(js_torch.nn.functional.leaky_relu(input._js, negative_slope))
 
     def max_pool2d(self, input, kernel_size, stride=None, padding=0):
+        # The stride defaults to the kernel size. Resolve it here: a Python None
+        # reaches JS as null, which the JS default does not replace.
         if stride is None:
-            return Tensor(js_torch.nn.functional.max_pool2d(input._js, kernel_size))
-        return Tensor(js_torch.nn.functional.max_pool2d(input._js, kernel_size, stride, padding))
+            stride = kernel_size
+        return Tensor(js_torch.nn.functional.max_pool2d(
+            input._js, _transform(kernel_size), _transform(stride), _transform(padding)
+        ))
 
     def nll_loss(self, input, target, reduction='mean'):
         return Tensor(js_torch.nn.functional.nll_loss(input._js, target._js, reduction))
+
+    def cross_entropy(self, input, target, reduction='mean'):
+        return Tensor(js_torch.nn.functional.cross_entropy(input._js, target._js, reduction))
+
+    def _conv(self, fn, input, weight, bias, stride, padding, dilation, groups):
+        return Tensor(fn(
+            input._js, weight._js, bias._js if isinstance(bias, Tensor) else None,
+            _transform(stride), _transform(padding), _transform(dilation), groups
+        ))
+
+    def conv1d(self, input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
+        return self._conv(js_torch.nn.functional.conv1d, input, weight, bias, stride, padding, dilation, groups)
+
+    def conv2d(self, input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
+        return self._conv(js_torch.nn.functional.conv2d, input, weight, bias, stride, padding, dilation, groups)
+
+    def conv3d(self, input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
+        return self._conv(js_torch.nn.functional.conv3d, input, weight, bias, stride, padding, dilation, groups)
 
     def __getattr__(self, name):
         if name.startswith('_'):
             raise AttributeError(name)
         def fn(*args, **kwargs):
+            _reject_kwargs(f"torch.nn.functional.{name}", kwargs)
             return _wrap_result(js_torch.nn.functional.__getattribute__(name)(*_transform_args(args)))
         return fn
 
@@ -568,9 +643,12 @@ class _NNNamespace:
         return _NNModule(js_torch.nn.LeakyReLU.new(negative_slope))
 
     def MaxPool2d(self, kernel_size, stride=None, padding=0):
+        # See _NNFunctional.max_pool2d: the default stride is the kernel size.
         if stride is None:
-            return _NNModule(js_torch.nn.MaxPool2d.new(kernel_size))
-        return _NNModule(js_torch.nn.MaxPool2d.new(kernel_size, stride, padding))
+            stride = kernel_size
+        return _NNModule(js_torch.nn.MaxPool2d.new(
+            _transform(kernel_size), _transform(stride), _transform(padding)
+        ))
 
     def Dropout(self, p=0.5):
         return _NNModule(js_torch.nn.Dropout.new(p))
@@ -642,11 +720,11 @@ class _Torch:
     def _shape_from_args(self, args):
         return list(args[0]) if len(args) == 1 and isinstance(args[0], (list, tuple)) else list(args)
 
-    def zeros(self, *args, **kwargs):
-        return Tensor(js_torch.zeros(to_js(self._shape_from_args(args))))
+    def zeros(self, *args, requires_grad=False, **kwargs):
+        return _with_grad(js_torch.zeros(to_js(self._shape_from_args(args))), requires_grad)
 
-    def ones(self, *args, **kwargs):
-        return Tensor(js_torch.ones(to_js(self._shape_from_args(args))))
+    def ones(self, *args, requires_grad=False, **kwargs):
+        return _with_grad(js_torch.ones(to_js(self._shape_from_args(args))), requires_grad)
 
     def zeros_like(self, input):
         return Tensor(js_torch.zeros_like(input._js))
@@ -654,11 +732,11 @@ class _Torch:
     def ones_like(self, input):
         return Tensor(js_torch.ones_like(input._js))
 
-    def randn(self, *args, **kwargs):
-        return Tensor(js_torch.randn(to_js(self._shape_from_args(args))))
+    def randn(self, *args, requires_grad=False, **kwargs):
+        return _with_grad(js_torch.randn(to_js(self._shape_from_args(args))), requires_grad)
 
-    def rand(self, *args, **kwargs):
-        return Tensor(js_torch.rand(to_js(self._shape_from_args(args))))
+    def rand(self, *args, requires_grad=False, **kwargs):
+        return _with_grad(js_torch.rand(to_js(self._shape_from_args(args))), requires_grad)
 
     def arange(self, start, end=None, step=1):
         if end is None:
@@ -669,8 +747,8 @@ class _Torch:
     def linspace(self, start, end, steps):
         return Tensor(js_torch.linspace(start, end, steps))
 
-    def empty(self, *args, **kwargs):
-        return Tensor(js_torch.empty(to_js(self._shape_from_args(args))))
+    def empty(self, *args, requires_grad=False, **kwargs):
+        return _with_grad(js_torch.empty(to_js(self._shape_from_args(args))), requires_grad)
 
     def empty_like(self, input):
         return Tensor(js_torch.empty_like(input._js))
@@ -712,6 +790,15 @@ class _Torch:
 
     def mean(self, input, dim=None, keepdim=False):
         return input.mean(dim, keepdim)
+
+    def max(self, input, dim=None, keepdim=False):
+        return input.max(dim, keepdim)
+
+    def min(self, input, dim=None, keepdim=False):
+        return input.min(dim, keepdim)
+
+    def squeeze(self, input, dim=None):
+        return input.squeeze(dim)
 
     def sigmoid(self, input):
         return input.sigmoid()
@@ -755,6 +842,7 @@ class _Torch:
         if name.startswith('_'):
             raise AttributeError(name)
         def fn(*args, **kwargs):
+            _reject_kwargs(f"torch.{name}", kwargs)
             return _wrap_result(js_torch.__getattribute__(name)(*_transform_args(args)))
         return fn
 
