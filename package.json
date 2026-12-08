@@ -1,0 +1,20 @@
+{
+  "name": "torch-pyodide-docs",
+  "packageManager": "yarn@4.9.2",
+  "devDependencies": {
+    "@mdit-vue/shared": "^3.0.2",
+    "@types/node": "^25.5.0",
+    "glob": "^11.0.0",
+    "markdown-it-mathjax3": "^4",
+    "pyodide": "^0.26.0",
+    "torch": "https://pkg.pr.new/veehz/torch@a6c2faf",
+    "vitepress": "^1.6.4"
+  },
+  "scripts": {
+    "docs:dev": "vitepress dev",
+    "docs:build": "vitepress build",
+    "docs:preview": "vitepress preview",
+    "gen-repl": "node scripts/generate-repl.mjs",
+    "build": "yarn gen-repl && yarn docs:build"
+  }
+}
