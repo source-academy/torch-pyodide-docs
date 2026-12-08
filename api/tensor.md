@@ -123,6 +123,10 @@ x = torch.tensor([1., 2.], requires_grad=True)
 x.requires_grad
 ```
 
+::: warning
+Set `requires_grad` when the tensor is created, as in `torch.tensor(data, requires_grad=True)` or `torch.zeros(2, 3, requires_grad=True)`. Assigning `x.requires_grad = True` to an existing tensor does not turn it into a leaf that accumulates gradients, so `x.grad` stays `None` after `backward()`.
+:::
+
 ### [[torch.Tensor.grad]]
 
 This attribute is `None` by default and becomes a Tensor the first time a call to `backward()` computes gradients for `self`.
