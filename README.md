@@ -2,6 +2,8 @@
 
 Docs for [`source-academy/torch`](https://github.com/source-academy/torch) when it is implemented in Source Academy by bridging with Pyodide.
 
+Published at <https://docs.sourceacademy.org/torch/pyodide/> by the `Deploy Docs` workflow, which pushes the built site into the `torch/pyodide` folder of `source-academy/docs.sourceacademy.org` (secret `DOCS_DEPLOY_SSH_KEY`, a deploy key of that repository).
+
 ## Syntax
 
 We introduce small plugins to support some special syntax:

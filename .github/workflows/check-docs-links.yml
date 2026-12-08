@@ -23,8 +23,8 @@ jobs:
 
       - name: Extract artifact
         run: |
-          mkdir -p ./${{ github.event.repository.name }}
-          tar -xf ./dist-docs/artifact.tar -C ./${{ github.event.repository.name }}
+          mkdir -p ./torch/pyodide
+          tar -xf ./dist-docs/artifact.tar -C ./torch/pyodide
 
       - uses: lycheeverse/lychee-action@v2
         with:
@@ -33,5 +33,5 @@ jobs:
             --verbose
             --no-progress
             --include-fragments
-            './${{ github.event.repository.name }}/**/*.html'
+            './torch/pyodide/**/*.html'
           fail: true
