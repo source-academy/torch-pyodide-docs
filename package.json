@@ -16,5 +16,8 @@
     "docs:preview": "vitepress preview",
     "gen-repl": "node scripts/generate-repl.mjs",
     "build": "yarn gen-repl && yarn docs:build"
+  },
+  "resolutions": {
+    "vite": "^6.4.6"
   }
 }
